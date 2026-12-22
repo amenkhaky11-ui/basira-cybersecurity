@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>بصيرة | Basira</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1820;--panel:#172731;--ink:#e9f3f3;--muted:#a8bdc5;--line:#314650;--accent:#77dec9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:28px 20px 48px}header{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding-bottom:20px}h1,h2,p{margin:0}h1{font-size:34px;letter-spacing:-1px}small,.muted{color:var(--muted)}.intro{margin:24px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.panel{background:var(--panel);border:1px solid var(--line);padding:18px;border-radius:12px}label{display:block;font-weight:650;margin-bottom:8px}textarea{width:100%;min-height:200px;resize:vertical;background:#0a141a;color:#dce9e9;border:1px solid var(--line);border-radius:8px;padding:12px;font:13px/1.6 monospace;direction:ltr;text-align:left}button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 16px;color:var(--ink);background:#21343e;cursor:pointer}button.primary{background:var(--accent);color:#102c29;font-weight:700;border:none}button:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.actions{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}.summary{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}.metric{flex:1;min-width:130px}.metric strong{display:block;font-size:28px}.finding{padding:15px 0;border-top:1px solid var(--line)}.finding h3{font-size:16px;margin:0 0 5px}.status{font-weight:700}.pass{color:#8ce8b5}.review{color:#ffcb79}.regression{color:#ff9b91}a{color:var(--accent)}footer{margin-top:22px;font-size:13px}.error{color:#ff9b91}code{direction:ltr;unicode-bidi:isolate}@media(max-width:640px){.grid{grid-template-columns:1fr}main{padding:18px 14px}h1{font-size:28px}}
+</style>
+</head>
+<body><main>
+<header><div><h1 id="brand">بصيرة | Basira</h1><small>v0.1.0 · Open source</small></div><button id="lang">English</button></header>
+<section class="intro"><h2 id="heading"></h2><p id="intro" class="muted"></p></section>
+<div class="grid">
+<section class="panel"><label for="current" id="currentLabel"></label><textarea id="current" spellcheck="false" placeholder="Content-Type: text/html; charset=utf-8"></textarea></section>
+<section class="panel"><label for="baseline" id="baselineLabel"></label><textarea id="baseline" spellcheck="false" placeholder="Strict-Transport-Security: max-age=31536000"></textarea></section>
+</div>
+<div class="actions"><button class="primary" id="analyze"></button><button id="demo"></button><button id="clear"></button></div>
+<p id="message" role="alert" class="error"></p>
+<section id="results" aria-live="polite" hidden>
+<div class="summary" id="summary"></div><div class="panel"><h2 id="resultHeading"></h2><div id="findings"></div></div>
+</section>
+<footer><p id="limits"></p><a href="https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html" rel="noopener noreferrer" target="_blank">OWASP HTTP Headers Cheat Sheet</a></footer>
+</main>
+<script>
+"use strict";
+const rules=[
+{id:"hsts",name:"Strict-Transport-Security",ar:"تحقق من مدة HSTS على موقع HTTPS، واضبطها بعد التأكد من جاهزية الموقع.",en:"Review HSTS max-age on an HTTPS site and enable it only after confirming HTTPS readiness.",test:h=>h["strict-transport-security"]?.some(v=>{const m=v.match(/(?:^|;)\s*max-age\s*=\s*(\d+)\s*(?:;|$)/i);return m&&Number(m[1])>0;})||false},
+{id:"csp",name:"Content-Security-Policy",ar:"راجع سياسة CSP الفعلية ومدى ملاءمتها للموقع؛ وجودها وحده لا يعني أنها آمنة.",en:"Review the enforced CSP for your site; presence alone does not establish safety.",test:h=>h["content-security-policy"]?.some(v=>v.trim()&&v.includes("-"))||false},
+{id:"frame",name:"Frame protection",ar:"راجع frame-ancestors أو X-Frame-Options لمنع تضمين الصفحة غير المرغوب.",en:"Review frame-ancestors or X-Frame-Options to restrict unwanted framing.",test:h=>h["x-frame-options"]?.some(v=>/^(deny|sameorigin)$/i.test(v.trim()))||h["content-security-policy"]?.some(v=>/(?:^|;)\s*frame-ancestors\s+[^;]+/i.test(v))||false},
+{id:"mime",name:"X-Content-Type-Options",ar:"تحقق من إعداد nosniff وأنواع المحتوى الصحيحة.",en:"Review nosniff and correct response content types.",test:h=>h["x-content-type-options"]?.some(v=>/^nosniff$/i.test(v.trim()))||false},
+{id:"referrer",name:"Referrer-Policy",ar:"راجع سياسة الإحالة حسب حاجة موقعك. بعض المتصفحات تطبق إعداداً افتراضياً.",en:"Review referrer policy for your site. Some browsers already apply a restrictive default.",test:h=>h["referrer-policy"]?.some(v=>/^(no-referrer|same-origin|strict-origin|strict-origin-when-cross-origin)$/i.test(v.trim()))||false}
+];
+function parseHeaders(raw){
+ const h=Object.create(null);let count=0;
+ for(const line of raw.split(/\r?\n/)){
+  const m=line.match(/^([!#$%&'*+.^_`|~0-9A-Za-z-]+):\s*(.*)$/);
+  if(!m)continue;count++;
+  const key=m[1].toLowerCase();
+  if(!rules.some(r=>r.name.toLowerCase()===key)&&key!=="x-frame-options")continue;
+  (h[key]??=[]).push(m[2].trim());
+ }
+ return {h,count};
+}
+function evaluate(current,baseline=""){
+ const a=parseHeaders(current),b=parseHeaders(baseline);
+ if(!a.count||baseline.trim()&&!b.count)throw Error("invalid");
+ return rules.map(r=>({id:r.id,name:r.name,ar:r.ar,en:r.en,ok:Boolean(r.test(a.h)),previous:baseline.trim()?Boolean(r.test(b.h)):null}));
+}
+const demoBaseline="Strict-Transport-Security: max-age=31536000\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\nX-Content-Type-Options: nosniff\nReferrer-Policy: strict-origin-when-cross-origin";
+const demoCurrent="Content-Type: text/html; charset=utf-8\nContent-Security-Policy: default-src 'self'\nReferrer-Policy: strict-origin-when-cross-origin";
+const copy={
+ ar:{heading:"مقارنة إعدادات حماية الموقع",intro:"الصق ترويسات استجابة HTTP لموقع تملكه أو لديك إذن بفحصه. تُحلل البيانات داخل المتصفح دون إرسالها إلى خادم.",currentLabel:"الترويسات الحالية",baselineLabel:"الترويسات السابقة (اختياري)",analyze:"تحليل ومقارنة",demo:"مثال تعليمي",clear:"مسح",resultHeading:"نتائج الفحوص المحدودة",passed:"فحوص مستوفاة مبدئياً",review:"تحتاج مراجعة",regressions:"تراجع محتمل",pass:"مستوفى مبدئياً",warn:"يحتاج مراجعة",regression:"تراجع محتمل منذ المقارنة السابقة",changed:"تحسن محتمل",invalid:"أدخل ترويسات صحيحة بصيغة Header: value، لاستجابة واحدة في كل حقل.",limits:"هذه نسخة تعليمية تحلل خمسة مؤشرات فقط، وليست اختبار اختراق أو شهادة أمان. لا تتحقق من TLS أو الكوكيز أو صحة سياسة CSP بالكامل. استخدم ترويسات الصفحة نفسها قبل وبعد التغيير، ولا تلصق كلمات مرور أو رموز جلسات."},
+ en:{heading:"Website security header comparison",intro:"Paste HTTP response headers from a website you own or are authorized to assess. Processing happens locally in your browser; no data is sent to a server.",currentLabel:"Current response headers",baselineLabel:"Previous response headers (optional)",analyze:"Analyze & compare",demo:"Load demo",clear:"Clear",resultHeading:"Limited check results",passed:"Preliminary checks met",review:"Needs review",regressions:"Potential regressions",pass:"Preliminary match",warn:"Needs review",regression:"Potential regression since baseline",changed:"Potential improvement",invalid:"Enter headers in Header: value format, from one response per field.",limits:"Educational prototype covering five indicators only. Not a penetration test or security certification. Does not verify TLS, cookies or full CSP correctness. Compare the same page before and after a change. Do not paste passwords or session tokens."}
+};
+let language="ar", last=null;
+const el=id=>document.getElementById(id);
+function render(){
+ const t=copy[language];document.documentElement.lang=language;document.documentElement.dir=language==="ar"?"rtl":"ltr";el("lang").textContent=language==="ar"?"English":"العربية";
+ for(const id of ["heading","intro","currentLabel","baselineLabel","analyze","demo","clear","resultHeading","limits"])el(id).textContent=t[id];
+ if(last)show(last);
+}
+function show(rows){
+ const t=copy[language],summary=el("summary"),findings=el("findings");summary.replaceChildren();findings.replaceChildren();
+ for(const [value,label] of [[rows.filter(r=>r.ok).length,t.passed],[rows.filter(r=>!r.ok).length,t.review],[rows[0].previous===null?"—":rows.filter(r=>r.previous&&!r.ok).length,t.regressions]]){
+  const div=document.createElement("div");div.className="panel metric";const strong=document.createElement("strong");strong.textContent=value;const small=document.createElement("small");small.textContent=label;div.append(strong,small);summary.append(div);
+ }
+ for(const r of rows){
+  const div=document.createElement("article");div.className="finding";const title=document.createElement("h3");title.textContent=r.name;title.dir="ltr";
+  const status=document.createElement("p");status.className="status "+(r.previous&&!r.ok?"regression":r.ok?"pass":"review");status.textContent=r.previous&&!r.ok?t.regression:r.previous===false&&r.ok?t.changed:r.ok?t.pass:t.warn;
+  const p=document.createElement("p");p.textContent=r[language];p.className="muted";div.append(title,status,p);findings.append(div);
+ }
+ el("results").hidden=false;
+}
+function analyze(){try{last=evaluate(el("current").value,el("baseline").value);el("message").textContent="";show(last);}catch{last=null;el("results").hidden=true;el("message").textContent=copy[language].invalid;}}
+el("analyze").onclick=analyze;
+el("demo").onclick=()=>{el("current").value=demoCurrent;el("baseline").value=demoBaseline;analyze();};
+el("clear").onclick=()=>{el("current").value="";el("baseline").value="";last=null;el("results").hidden=true;el("message").textContent="";};
+el("lang").onclick=()=>{language=language==="ar"?"en":"ar";el("message").textContent="";render();};
+render();
+</script></body></html>
